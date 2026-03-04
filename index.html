@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dictado Ortográfico</title>
+
+  <!-- Google Fonts: display + body pairing -->
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- PDF.js CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    /* ============================================
+       CSS VARIABLES & RESET
+    ============================================ */
+    :root {
+      --bg:        #0f172a;
+      --surface:   #1e293b;
+      --card:      #263348;
+      --border:    #334155;
+      --accent1:   #38bdf8; /* sky blue */
+      --accent2:   #fb923c; /* orange   */
+      --accent3:   #a78bfa; /* violet   */
+      --good:      #4ade80; /* green    */
+      --bad:       #f87171; /* red      */
+      --text:      #e2e8f0;
+      --muted:     #94a3b8;
+      --radius:    16px;
+      --shadow:    0 8px 32px rgba(0,0,0,.45);
+      --spin-dur:  3s;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Nunito', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 32px 16px 64px;
+      /* subtle grid texture */
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(56,189,248,.08) 0%, transparent 60%),
+        radial-gradient(circle at 80% 80%, rgba(167,139,250,.08) 0%, transparent 60%);
+    }
+
+    /* ============================================
+       HEADER
+    ============================================ */
+    header {
+      text-align: center;
+      margin-bottom: 36px;
+    }
+    header h1 {
+      font-family: 'Fredoka One', cursive;
+      font-size: clamp(2rem, 5vw, 3.2rem);
+      letter-spacing: .5px;
+      background: linear-gradient(135deg, var(--accent1), var(--accent3));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      line-height: 1.1;
+    }
+    header p {
+      color: var(--muted);
+      font-size: .95rem;
+      margin-top: 6px;
+    }
+
+    /* ============================================
+       MAIN LAYOUT
+    ============================================ */
+    .app {
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* ============================================
+       CARD
+    ============================================ */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 32px;
+      box-shadow: var(--shadow);
+    }
+
+    /* ============================================
+       UPLOAD SECTION
+    ============================================ */
+    #upload-section {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .upload-label {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 32px 48px;
+      border: 2px dashed var(--accent1);
+      border-radius: var(--radius);
+      cursor: pointer;
+      transition: background .2s, border-color .2s;
+      width: 100%;
+      text-align: center;
+    }
+    .upload-label:hover { background: rgba(56,189,248,.07); border-color: var(--accent3); }
+    .upload-label svg { color: var(--accent1); }
+    .upload-label span { font-weight: 700; color: var(--accent1); font-size: 1rem; }
+    .upload-label small { color: var(--muted); font-size: .82rem; }
+    #pdf-input { display: none; }
+
+    #upload-status {
+      font-size: .9rem;
+      color: var(--muted);
+      min-height: 1.2em;
+    }
+    #upload-status.ok  { color: var(--good); }
+    #upload-status.err { color: var(--bad);  }
+
+    /* ============================================
+       STATS BAR
+    ============================================ */
+    .stats-bar {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 20px;
+      text-align: center;
+      flex: 1;
+      min-width: 110px;
+    }
+    .stat .num {
+      font-family: 'Fredoka One', cursive;
+      font-size: 2rem;
+      line-height: 1;
+      color: var(--accent1);
+    }
+    .stat .lbl {
+      font-size: .75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      margin-top: 2px;
+    }
+    #stat-pending .num { color: var(--accent2); }
+    #stat-correct .num { color: var(--good);    }
+
+    /* ============================================
+       SPINNER / RULETA
+    ============================================ */
+    .spinner-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    /* Canvas container with glow ring */
+    .canvas-ring {
+      position: relative;
+      width: 280px;
+      height: 280px;
+    }
+    .canvas-ring::before {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+      background: conic-gradient(
+        var(--accent1), var(--accent3), var(--accent2), var(--accent1)
+      );
+      animation: ring-spin 4s linear infinite;
+      opacity: 0;
+      transition: opacity .4s;
+    }
+    .canvas-ring.spinning::before { opacity: 1; }
+
+    @keyframes ring-spin { to { transform: rotate(360deg); } }
+
+    /* Inner mask to show only 4px border */
+    .canvas-ring::after {
+      content: '';
+      position: absolute;
+      inset: 2px;
+      border-radius: 50%;
+      background: var(--card);
+      z-index: 0;
+    }
+    #wheel-canvas {
+      position: relative;
+      z-index: 1;
+      border-radius: 50%;
+      display: block;
+    }
+
+    /* Pointer triangle */
+    .pointer {
+      position: absolute;
+      top: -18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      width: 0;
+      height: 0;
+      border-left: 12px solid transparent;
+      border-right: 12px solid transparent;
+      border-top: 22px solid var(--accent2);
+      filter: drop-shadow(0 2px 6px rgba(251,146,60,.6));
+    }
+
+    /* Spin animation applied via JS */
+    @keyframes do-spin {
+      0%   { transform: rotate(0deg);   }
+      100% { transform: rotate(1440deg);} /* 4 full turns */
+    }
+
+    /* ============================================
+       STATUS MESSAGE
+    ============================================ */
+    #status-msg {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--accent3);
+      text-align: center;
+      min-height: 1.5em;
+      letter-spacing: .02em;
+    }
+
+    /* ============================================
+       BUTTONS
+    ============================================ */
+    .btn-row {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: 'Nunito', sans-serif;
+      font-weight: 800;
+      font-size: 1rem;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 28px;
+      cursor: pointer;
+      transition: transform .15s, box-shadow .15s, opacity .2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button:disabled {
+      opacity: .4;
+      cursor: not-allowed;
+      transform: none !important;
+    }
+    button:not(:disabled):hover  { transform: translateY(-2px); }
+    button:not(:disabled):active { transform: translateY(1px);  }
+
+    #btn-start {
+      background: linear-gradient(135deg, var(--accent1), var(--accent3));
+      color: #0f172a;
+      box-shadow: 0 4px 20px rgba(56,189,248,.35);
+      font-size: 1.1rem;
+      padding: 14px 40px;
+    }
+    #btn-start:not(:disabled):hover {
+      box-shadow: 0 6px 28px rgba(56,189,248,.55);
+    }
+
+    #btn-good {
+      background: linear-gradient(135deg, #22c55e, #4ade80);
+      color: #052e16;
+      box-shadow: 0 4px 16px rgba(74,222,128,.3);
+    }
+    #btn-bad {
+      background: linear-gradient(135deg, #ef4444, #f87171);
+      color: #fff;
+      box-shadow: 0 4px 16px rgba(248,113,113,.3);
+    }
+
+    /* Replay TTS button */
+    #btn-replay {
+      background: var(--surface);
+      color: var(--accent1);
+      border: 1px solid var(--border);
+      font-size: .9rem;
+      padding: 10px 22px;
+    }
+
+    /* ============================================
+       EMPTY STATE
+    ============================================ */
+    #empty-state {
+      text-align: center;
+      padding: 24px;
+    }
+    #empty-state .trophy { font-size: 4rem; }
+    #empty-state h2 {
+      font-family: 'Fredoka One', cursive;
+      font-size: 1.8rem;
+      color: var(--good);
+      margin: 8px 0 6px;
+    }
+    #empty-state p { color: var(--muted); font-size: .92rem; }
+
+    /* ============================================
+       GAME SECTION visibility
+    ============================================ */
+    #game-section { display: none; }
+    #game-section.visible { display: flex; flex-direction: column; gap: 24px; }
+
+    /* ============================================
+       VOICE SELECT
+    ============================================ */
+    .voice-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .voice-row label { font-size: .85rem; color: var(--muted); white-space: nowrap; }
+    #voice-select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-family: 'Nunito', sans-serif;
+      font-size: .85rem;
+      flex: 1;
+      min-width: 160px;
+    }
+
+    /* ============================================
+       RESPONSIVE
+    ============================================ */
+    @media (max-width: 480px) {
+      .card { padding: 20px 16px; }
+      .canvas-ring { width: 230px; height: 230px; }
+      #wheel-canvas { width: 230px; height: 230px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ====== HEADER ====== -->
+  <header>
+    <h1>🎙️ Dictado Ortográfico</h1>
+    <p>Carga tu lista, gira la ruleta y escribe lo que escuches.</p>
+  </header>
+
+  <main class="app">
+
+    <!-- ====== UPLOAD CARD ====== -->
+    <div class="card" id="upload-section">
+      <label class="upload-label" for="pdf-input">
+        <!-- Upload icon -->
+        <svg width="40" height="40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M12 16V4m0 0L8 8m4-4 4 4M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1" />
+        </svg>
+        <span>Cargar PDF con palabras</span>
+        <small>Formato: "1. Apple  2. Orange  …" — un número por línea o separado por espacios</small>
+      </label>
+      <input type="file" id="pdf-input" accept="application/pdf" />
+      <p id="upload-status">Esperando archivo PDF…</p>
+    </div>
+
+    <!-- ====== STATS ====== -->
+    <div class="stats-bar" id="stats-bar" style="display:none">
+      <div class="stat" id="stat-total">
+        <div class="num" id="num-total">0</div>
+        <div class="lbl">Total</div>
+      </div>
+      <div class="stat" id="stat-pending">
+        <div class="num" id="num-pending">0</div>
+        <div class="lbl">Pendientes</div>
+      </div>
+      <div class="stat" id="stat-correct">
+        <div class="num" id="num-correct">0</div>
+        <div class="lbl">Correctas</div>
+      </div>
+    </div>
+
+    <!-- ====== GAME SECTION ====== -->
+    <div class="card" id="game-section">
+
+      <!-- Voice selector -->
+      <div class="voice-row">
+        <label for="voice-select">🔊 Voz:</label>
+        <select id="voice-select"></select>
+      </div>
+
+      <!-- Spinner -->
+      <div class="spinner-wrap">
+        <div class="canvas-ring" id="canvas-ring">
+          <div class="pointer"></div>
+          <canvas id="wheel-canvas" width="280" height="280"></canvas>
+        </div>
+        <p id="status-msg">Presiona "Iniciar" para comenzar</p>
+      </div>
+
+      <!-- Buttons -->
+      <div class="btn-row">
+        <button id="btn-start">▶ Iniciar</button>
+      </div>
+
+      <div class="btn-row" id="answer-btns" style="display:none">
+        <button id="btn-replay">🔁 Repetir</button>
+        <button id="btn-good">✅ Respondí bien</button>
+        <button id="btn-bad">❌ Respondí mal</button>
+      </div>
+
+      <!-- Empty state (shown when list is exhausted) -->
+      <div id="empty-state" style="display:none">
+        <div class="trophy">🏆</div>
+        <h2>¡Lista completada!</h2>
+        <p>Respondiste correctamente todas las palabras. ¡Excelente trabajo!</p>
+      </div>
+
+    </div><!-- /game-section -->
+
+  </main>
+
+  <!-- ====================================================================
+       JAVASCRIPT
+  ===================================================================== -->
+  <script>
+  /* =============================================================
+     0. PDF.js worker setup
+     pdf.min.js is loaded from CDN; point the worker to the same CDN.
+  ============================================================= */
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  /* =============================================================
+     1. STATE
+  ============================================================= */
+  let wordList      = [];   // palabras pendientes
+  let totalWords    = 0;    // total original
+  let correctCount  = 0;    // respondidas bien
+  let currentWord   = '';   // palabra actual pronunciada
+  let isSpinning    = false; // bloqueo durante giro
+  let voices        = [];   // voces TTS disponibles
+
+  /* =============================================================
+     2. DOM REFERENCES
+  ============================================================= */
+  const pdfInput      = document.getElementById('pdf-input');
+  const uploadStatus  = document.getElementById('upload-status');
+  const statsBar      = document.getElementById('stats-bar');
+  const gameSection   = document.getElementById('game-section');
+  const canvasRing    = document.getElementById('canvas-ring');
+  const canvas        = document.getElementById('wheel-canvas');
+  const ctx           = canvas.getContext('2d');
+  const statusMsg     = document.getElementById('status-msg');
+  const btnStart      = document.getElementById('btn-start');
+  const answerBtns    = document.getElementById('answer-btns');
+  const btnGood       = document.getElementById('btn-good');
+  const btnBad        = document.getElementById('btn-bad');
+  const btnReplay     = document.getElementById('btn-replay');
+  const emptyState    = document.getElementById('empty-state');
+  const voiceSelect   = document.getElementById('voice-select');
+  const numTotal      = document.getElementById('num-total');
+  const numPending    = document.getElementById('num-pending');
+  const numCorrect    = document.getElementById('num-correct');
+
+  /* =============================================================
+     3. PDF LOADING & TEXT EXTRACTION
+     Uses PDF.js to read each page, extract raw text, then:
+     - Split by whitespace / newlines
+     - Remove tokens that are pure numbers or "number+dot"
+     - Keep clean alphabetic words
+  ============================================================= */
+  pdfInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    uploadStatus.className = '';
+    uploadStatus.textContent = 'Leyendo PDF…';
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf         = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let   rawText     = '';
+
+      // Concatenate text from all pages
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page    = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        rawText += content.items.map(i => i.str).join(' ') + '\n';
+      }
+
+      // Extract words: split on whitespace, strip numbers & punctuation
+      const tokens = rawText.split(/[\s\n\r,;:]+/);
+      const words  = tokens
+        .map(t => t.replace(/^[\d.)\-]+|[\d.)\-]+$/g, '').trim()) // remove leading/trailing nums
+        .filter(w => w.length > 1 && /[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]/.test(w)); // keep real words
+
+      if (words.length === 0) {
+        uploadStatus.className = 'err';
+        uploadStatus.textContent = '⚠️ No se encontraron palabras en el PDF.';
+        return;
+      }
+
+      // Initialize state
+      wordList     = shuffle([...words]);
+      totalWords   = words.length;
+      correctCount = 0;
+
+      uploadStatus.className = 'ok';
+      uploadStatus.textContent = `✅ ${totalWords} palabras cargadas correctamente.`;
+
+      updateStats();
+      statsBar.style.display    = 'flex';
+      gameSection.classList.add('visible');
+      emptyState.style.display  = 'none';
+      answerBtns.style.display  = 'none';
+      btnStart.disabled         = false;
+      drawIdleWheel();
+
+    } catch (err) {
+      uploadStatus.className = 'err';
+      uploadStatus.textContent = '❌ Error al leer el PDF. Asegúrate de que no esté protegido.';
+      console.error(err);
+    }
+  });
+
+  /* =============================================================
+     4. WHEEL DRAWING
+     Colors for the segments of the spinning wheel.
+  ============================================================= */
+  const SEGMENT_COLORS = [
+    '#38bdf8', '#fb923c', '#a78bfa',
+    '#4ade80', '#facc15', '#f472b6',
+    '#34d399', '#60a5fa', '#e879f9'
+  ];
+
+  /**
+   * drawWheel(labels)
+   * Draws a pie-chart style wheel with given label array.
+   * If labels is empty, draws a decorative placeholder wheel.
+   */
+  function drawWheel(labels) {
+    const size     = canvas.width;
+    const cx       = size / 2;
+    const cy       = size / 2;
+    const r        = cx - 6;
+    const n        = labels.length || 8; // fallback segments
+    const slice    = (2 * Math.PI) / n;
+
+    ctx.clearRect(0, 0, size, size);
+
+    for (let i = 0; i < n; i++) {
+      const start = i * slice - Math.PI / 2;
+      const end   = start + slice;
+
+      // Segment fill
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, start, end);
+      ctx.closePath();
+      ctx.fillStyle = SEGMENT_COLORS[i % SEGMENT_COLORS.length];
+      ctx.fill();
+
+      // Subtle border
+      ctx.strokeStyle = 'rgba(0,0,0,.25)';
+      ctx.lineWidth   = 2;
+      ctx.stroke();
+
+      // Label: show "?" during spinning or if labels hidden
+      if (labels.length > 0) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(start + slice / 2);
+        ctx.textAlign    = 'right';
+        ctx.fillStyle    = 'rgba(0,0,0,.75)';
+        ctx.font         = `bold ${Math.max(11, Math.min(16, 120 / n))}px Nunito, sans-serif`;
+        ctx.fillText('?', r - 10, 5);
+        ctx.restore();
+      }
+    }
+
+    // Center circle
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, 2 * Math.PI);
+    ctx.fillStyle   = '#0f172a';
+    ctx.fill();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth   = 3;
+    ctx.stroke();
+
+    // Center icon
+    ctx.font      = '18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🎙️', cx, cy + 7);
+  }
+
+  /** Draw idle state (no labels) */
+  function drawIdleWheel() {
+    drawWheel(wordList.length > 0 ? wordList : []);
+  }
+
+  /* =============================================================
+     5. SPIN ANIMATION
+     Pure CSS keyframe approach: we add a class that triggers
+     @keyframes do-spin for exactly SPIN_DURATION ms.
+  ============================================================= */
+  const SPIN_DURATION = 3000; // ms — must match --spin-dur CSS var
+
+  /**
+   * spinWheel()
+   * Returns a Promise that resolves after the spin animation ends.
+   */
+  function spinWheel() {
+    return new Promise(resolve => {
+      // Remove any previous animation to allow restarting
+      canvas.style.animation = 'none';
+      // Trigger reflow
+      void canvas.offsetWidth;
+      // Apply spin animation
+      canvas.style.animation = `do-spin ${SPIN_DURATION}ms cubic-bezier(.17,.67,.35,1.1) forwards`;
+      canvasRing.classList.add('spinning');
+
+      setTimeout(() => {
+        canvas.style.animation = 'none';
+        canvasRing.classList.remove('spinning');
+        resolve();
+      }, SPIN_DURATION);
+    });
+  }
+
+  /* =============================================================
+     6. TEXT-TO-SPEECH
+     Uses the Web SpeechSynthesis API to pronounce the word.
+  ============================================================= */
+  /** Populate voice dropdown once voices are loaded */
+  function populateVoices() {
+    voices = speechSynthesis.getVoices();
+    if (voices.length === 0) return;
+
+    voiceSelect.innerHTML = '';
+    voices.forEach((v, i) => {
+      const opt   = document.createElement('option');
+      opt.value   = i;
+      opt.textContent = `${v.name} (${v.lang})`;
+      voiceSelect.appendChild(opt);
+    });
+
+    // Auto-select first English voice if available
+    const enIdx = voices.findIndex(v => v.lang.startsWith('en'));
+    if (enIdx !== -1) voiceSelect.value = enIdx;
+  }
+
+  speechSynthesis.onvoiceschanged = populateVoices;
+  populateVoices(); // Also call immediately (some browsers load sync)
+
+  /**
+   * speak(text)
+   * Pronounces text using the selected voice.
+   * Returns a Promise that resolves when speaking ends.
+   */
+  function speak(text) {
+    return new Promise((resolve) => {
+      speechSynthesis.cancel(); // stop any ongoing speech
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voiceIdx  = parseInt(voiceSelect.value, 10);
+      if (!isNaN(voiceIdx) && voices[voiceIdx]) {
+        utterance.voice = voices[voiceIdx];
+      }
+      utterance.rate   = 0.85;
+      utterance.pitch  = 1;
+      utterance.onend  = resolve;
+      utterance.onerror = resolve; // Resolve even on error to avoid freeze
+      speechSynthesis.speak(utterance);
+    });
+  }
+
+  /* =============================================================
+     7. GAME FLOW
+  ============================================================= */
+
+  /**
+   * startRound()
+   * Main game loop: spin → pick word → speak → show answer buttons
+   */
+  async function startRound() {
+    if (isSpinning) return;
+
+    // Guard: no words left
+    if (wordList.length === 0) {
+      showEmptyState();
+      return;
+    }
+
+    isSpinning = true;
+    setButtons(false);
+    answerBtns.style.display = 'none';
+    statusMsg.textContent    = '🌀 Girando la ruleta…';
+
+    // Re-draw wheel
+    drawIdleWheel();
+
+    // Spin for exactly SPIN_DURATION ms
+    await spinWheel();
+
+    // Pick a random word AFTER spinning
+    currentWord = pickRandom(wordList);
+
+    statusMsg.textContent = '🔊 Escucha la palabra y escríbela…';
+
+    // Speak the word (hidden from screen)
+    await speak(currentWord);
+
+    statusMsg.textContent    = '✍️ Escribe la palabra en tu cuaderno';
+    answerBtns.style.display = 'flex';
+    isSpinning               = false;
+    setButtons(true);
+  }
+
+  /* ---- BUTTON EVENTS ---- */
+
+  btnStart.addEventListener('click', startRound);
+
+  btnReplay.addEventListener('click', () => {
+    if (currentWord) speak(currentWord);
+  });
+
+  /** "Respondí bien" → eliminar palabra de la lista */
+  btnGood.addEventListener('click', async () => {
+    // Remove currentWord from the list
+    wordList    = wordList.filter(w => w !== currentWord);
+    correctCount++;
+    updateStats();
+
+    if (wordList.length === 0) {
+      showEmptyState();
+      return;
+    }
+
+    await startRound();
+  });
+
+  /** "Respondí mal" → mantener palabra, continuar */
+  btnBad.addEventListener('click', async () => {
+    // Word stays in the list (no removal)
+    await startRound();
+  });
+
+  /* =============================================================
+     8. HELPERS
+  ============================================================= */
+
+  /** Pick a random element from an array */
+  function pickRandom(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  /** Fisher-Yates shuffle */
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  /** Enable / disable answer & start buttons */
+  function setButtons(enabled) {
+    btnStart.disabled  = !enabled || wordList.length === 0;
+    btnGood.disabled   = !enabled;
+    btnBad.disabled    = !enabled;
+    btnReplay.disabled = !enabled;
+  }
+
+  /** Update the stats counters */
+  function updateStats() {
+    numTotal.textContent   = totalWords;
+    numPending.textContent = wordList.length;
+    numCorrect.textContent = correctCount;
+  }
+
+  /** Show the "all done" empty state */
+  function showEmptyState() {
+    answerBtns.style.display  = 'none';
+    btnStart.disabled         = true;
+    statusMsg.textContent     = '';
+    emptyState.style.display  = 'block';
+    updateStats();
+  }
+
+  /* =============================================================
+     9. INITIAL DRAW (placeholder wheel while no PDF is loaded)
+  ============================================================= */
+  (function initCanvas() {
+    // Draw decorative placeholder
+    const size = canvas.width;
+    const cx   = size / 2;
+    const cy   = size / 2;
+    const n    = 8;
+    const r    = cx - 6;
+    const sl   = (2 * Math.PI) / n;
+
+    for (let i = 0; i < n; i++) {
+      const s = i * sl - Math.PI / 2;
+      const e = s + sl;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, s, e);
+      ctx.closePath();
+      ctx.fillStyle = SEGMENT_COLORS[i % SEGMENT_COLORS.length] + '55'; // semi-transparent
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.2)';
+      ctx.lineWidth   = 2;
+      ctx.stroke();
+    }
+
+    // Center circle
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, 2 * Math.PI);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.font      = '18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('📄', cx, cy + 7);
+  })();
+
+  </script>
+</body>
+</html>
